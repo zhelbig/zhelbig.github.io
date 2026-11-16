@@ -9,6 +9,7 @@
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
+import { enterProject } from './harness.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const MIME = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg','.png':'image/png'};
@@ -32,6 +33,7 @@ await page.goto(`http://127.0.0.1:${server.address().port}/i-tech-network-mapper
   { waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => !!window.mapper);
 await page.evaluate(() => localStorage.clear());
+await enterProject(page);
 
 // ── The bubble ──
 check('a Power bubble sits in the bottom-left of the canvas', await page.evaluate(() => {

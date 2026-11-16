@@ -9,7 +9,8 @@
     "test:ux": "node tests/browser/ux.mjs",
     "test:selection": "node tests/browser/selection.mjs",
     "test:zones": "node tests/browser/zones-search.mjs",
-    "test:ups": "node tests/browser/ups.mjs"
+    "test:ups": "node tests/browser/ups.mjs",
+    "test:project": "node tests/browser/project.mjs"
   },
   "repository": {
     "type": "git",

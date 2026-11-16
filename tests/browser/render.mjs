@@ -11,6 +11,7 @@
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
+import { enterProject } from './harness.mjs';
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const M={'.html':'text/html','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg'};
 const s=http.createServer((q,r)=>{const p=path.join(ROOT,q.url.split('?')[0]);
@@ -22,6 +23,7 @@ const b=await chromium.launch(); const p=await b.newPage({viewport:{width:1400,h
 const errs=[]; p.on('pageerror',e=>errs.push(e.message));
 await p.goto(`http://127.0.0.1:${port}/i-tech-network-mapper.html`,{waitUntil:'domcontentloaded'});
 await p.waitForFunction(()=>!!window.mapper);
+await enterProject(p);
 
 let fail = 0;
 const check=(n,ok,d='')=>{console.log((ok?'  PASS  ':'  FAIL  ')+n+(d?'  -> '+d:'')); if(!ok)fail++;};
@@ -42,11 +44,25 @@ await p.evaluate(()=>{
 
 // ── 1. rAF coalescing: many mousemoves must not mean many repaints ──
 let box=null, dragId=null;
+// Discovered from the live canvas rect, not hardcoded: the chrome around the
+// canvas has moved more than once, and a stale rect silently finds nothing.
+const wrap = await p.locator('#canvasWrapper').boundingBox();
 for (const h of await p.locator('.network-device').all()) {
   const bb = await h.boundingBox();
-  if (bb && bb.x>60 && bb.y>120 && bb.x+bb.width<1200 && bb.y+bb.height<800) {
-    box = bb; dragId = await h.getAttribute('id'); break;
-  }
+  if (!bb) continue;
+  const inside = bb.x > wrap.x + 24 && bb.y > wrap.y + 24 &&
+                 bb.x + bb.width < wrap.x + wrap.width - 24 &&
+                 bb.y + bb.height < wrap.y + wrap.height - 24;
+  if (!inside) continue;
+  const id = await h.getAttribute('id');
+  // The grab point has to actually land on this device - the undo/redo,
+  // zoom and UPS controls float over the canvas corners.
+  const onTop = await p.evaluate(([x, y, want]) => {
+    const el = document.elementFromPoint(x, y);
+    const dev = el && el.closest('.network-device');
+    return !!dev && dev.id === want;
+  }, [bb.x + bb.width / 2, bb.y + bb.height / 2, id]);
+  if (onTop) { box = bb; dragId = id; break; }
 }
 if(!box) throw new Error('no device fully in view');
 const posBefore = await p.evaluate(id=>({...mapper.state.devices.find(d=>d.id===id)}), dragId);
@@ -135,12 +151,37 @@ await p.evaluate(() => {
 const ghostCount = () => p.evaluate(() =>
   document.querySelectorAll('#connections .conn-overlay').length);
 
-const devBox = await p.locator('.network-device').first().boundingBox();
-const dot = await p.evaluate((id) => {
-  const el = document.querySelector('.network-device .conn-point.right');
-  const r = el.getBoundingClientRect();
-  return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+// Both endpoints are discovered, not assumed. A conn-point early in the
+// DOM may be off screen or covered (opacity:0 still hit-tests, so an
+// off-hover dot is fine - an off-viewport one is not), and the diagram is
+// built as a chain, so neighbouring devices are ALREADY connected: a target
+// picked by index lands on a duplicate and the connect is refused.
+const pair = await p.evaluate(() => {
+  const reachable = el => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (!r.width) return null;
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    return document.elementFromPoint(x, y) === el ? { x, y } : null;
+  };
+  const cands = [...document.querySelectorAll('.network-device')].map(dev => ({
+    id: dev.id,
+    right: reachable(dev.querySelector('.conn-point.right')),
+    left: reachable(dev.querySelector('.conn-point.left'))
+  }));
+  const linked = (a, b) => mapper.state.connections.some(c =>
+    (c.from === a && c.to === b) || (c.from === b && c.to === a));
+  for (const src of cands) {
+    if (!src.right) continue;
+    for (const tgt of cands) {
+      if (tgt.id === src.id || !tgt.left || linked(src.id, tgt.id)) continue;
+      return { from: src.right, to: tgt.left };
+    }
+  }
+  return null;
 });
+if (!pair) throw new Error('no reachable unconnected pair of devices');
+const dot = pair.from;
 
 // (a) release over empty canvas
 await p.mouse.move(dot.x, dot.y);
@@ -166,12 +207,7 @@ check('releasing back on the source leaves no ghost line',
       (await ghostCount()) === 0, String(await ghostCount()));
 
 // (c) a real connection, then the same pair again
-const second = await p.evaluate(() => {
-  const els = [...document.querySelectorAll('.network-device')];
-  const el = els[1];
-  const r = el.querySelector('.conn-point.left').getBoundingClientRect();
-  return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-});
+const second = pair.to;
 const connsBefore = await p.evaluate(() => mapper.state.connections.length);
 await p.mouse.move(dot.x, dot.y);
 await p.mouse.down();

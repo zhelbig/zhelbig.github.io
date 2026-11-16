@@ -8,7 +8,8 @@
 
 import {
     createInitialState, serializeState, applySnapshot,
-    highestNameIndex, resolveCounters, nextId, migrateUpsZones
+    highestNameIndex, resolveCounters, nextId, migrateUpsZones,
+    createProject, hasProject, projectLabel
 } from './core/state.js';
 import { createHistory } from './core/history.js';
 import {
@@ -31,6 +32,7 @@ import { createFrameScheduler } from './render/scheduler.js';
 import { createConnectionLayer } from './render/connection-layer.js';
 import { createToaster } from './ui/toast.js';
 import { matchDevices, describeDevice } from './core/search.js';
+import { TOOLS, DEFAULT_TOOL, getTool, isReady, resolveTool } from './core/tools.js';
 import { createAutosave, autosaveKey, hasContent, describeAge } from './io/persist.js';
 
 // The chrome is injected before anything else runs: the element lookups
@@ -136,6 +138,181 @@ const toast = createToaster(document.getElementById('toastHost'));
  * Autosave. Keyed per shell so the two mappers never overwrite each other,
  * and wrapped so a browser with storage disabled simply does without.
  */
+// ─── Project and tool routing ───────────────────────────────────────
+//
+// The launcher and every tool are views on one page. Switching tools shows
+// a different pane and nothing else: no reload, no serializing, so a
+// half-finished diagram survives a trip to another tool and back.
+
+function openLauncher(resumable) {
+    document.getElementById('launcherView').hidden = false;
+    document.getElementById('workspaceView').hidden = true;
+    renderToolCards();
+    const client = document.getElementById('launchClient');
+    client.value = state.project.client || '';
+    document.getElementById('launchSite').value = state.project.site || '';
+
+    const resume = document.getElementById('launchResumeBtn');
+    resume.hidden = !resumable;
+    if (resumable) {
+        const who = projectLabel(createProject(resumable.meta.client, resumable.meta.site));
+        resume.textContent = '\u21BA Resume ' + (who || 'last session') +
+            ' (' + describeAge(resumable.savedAt) + ')';
+        resume.onclick = () => resumeFrom(resumable);
+    }
+    client.focus();
+}
+
+function renderToolCards() {
+    const box = document.getElementById('toolCards');
+    box.textContent = '';
+    TOOLS.forEach(tool => {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'tool-card';
+        card.dataset.tool = tool.id;
+
+        const name = document.createElement('span');
+        name.className = 'tool-card-name';
+        name.textContent = tool.name;
+        const tag = document.createElement('span');
+        tag.className = 'tool-card-tag';
+        tag.textContent = tool.tagline;
+        card.append(name, tag);
+
+        if (!isReady(tool.id)) {
+            const soon = document.createElement('span');
+            soon.className = 'tool-card-soon';
+            soon.textContent = 'Soon';
+            card.appendChild(soon);
+            // Still clickable: it opens the tool's placeholder, which says
+            // what is coming, rather than looking broken.
+            card.title = tool.name + ' is not built yet';
+        }
+        card.addEventListener('click', () => startProject(tool.id));
+        box.appendChild(card);
+    });
+}
+
+function launcherError(message) {
+    let el = document.querySelector('.launcher-error');
+    if (!el) {
+        el = document.createElement('p');
+        el.className = 'launcher-error';
+        el.setAttribute('role', 'alert');
+        document.querySelector('.launcher-pick').before(el);
+    }
+    el.textContent = message || '';
+}
+
+function startProject(toolId) {
+    const client = document.getElementById('launchClient').value.trim();
+    const site = document.getElementById('launchSite').value.trim();
+    if (!client) {
+        launcherError('Enter the company name to start.');
+        document.getElementById('launchClient').focus();
+        return;
+    }
+    launcherError('');
+    state.project = createProject(client, site);
+    state.project.startedAt = Date.now();
+    scheduleAutosave();
+    enterWorkspace(toolId);
+}
+
+function enterWorkspace(toolId) {
+    document.getElementById('launcherView').hidden = true;
+    document.getElementById('workspaceView').hidden = false;
+    renderProjectChip();
+    renderToolTabs();
+    showTool(toolId || state.project.tool || DEFAULT_TOOL);
+}
+
+function renderProjectChip() {
+    document.getElementById('projectChipName').textContent =
+        projectLabel(state.project) || 'Untitled project';
+}
+
+function renderToolTabs() {
+    const tabs = document.getElementById('toolTabs');
+    tabs.textContent = '';
+    TOOLS.forEach(tool => {
+        const tab = document.createElement('button');
+        tab.type = 'button';
+        tab.className = 'tool-tab';
+        tab.dataset.tool = tool.id;
+        tab.textContent = tool.name;
+        if (!isReady(tool.id)) {
+            const soon = document.createElement('span');
+            soon.className = 'tool-tab-soon';
+            soon.textContent = 'soon';
+            tab.appendChild(soon);
+        }
+        tab.addEventListener('click', () => showTool(tool.id));
+        tabs.appendChild(tab);
+    });
+    markActiveTab();
+}
+
+function markActiveTab() {
+    document.querySelectorAll('.tool-tab').forEach(tab => {
+        tab.classList.toggle('active', tab.dataset.tool === state.project.tool);
+    });
+}
+
+const TOOL_PANES = { network: 'pane-network', rack: 'pane-rack', servers: 'pane-servers' };
+
+function showTool(toolId) {
+    const tool = getTool(toolId) ? toolId : DEFAULT_TOOL;
+    state.project.tool = tool;
+
+    Object.entries(TOOL_PANES).forEach(([id, paneId]) => {
+        const pane = document.getElementById(paneId);
+        if (pane) pane.hidden = id !== tool;
+    });
+
+    if (!isReady(tool)) renderComingSoon(tool);
+    markActiveTab();
+    scheduleAutosave();
+}
+
+/** The placeholder a tool shows until it is built. */
+function renderComingSoon(toolId) {
+    const tool = getTool(toolId);
+    const pane = document.getElementById(TOOL_PANES[toolId]);
+    if (!pane || pane.dataset.filled === '1') return;
+    pane.dataset.filled = '1';
+    pane.innerHTML =
+        '<div class="soon"><div class="soon-inner">' +
+        '<span class="soon-badge">Coming soon</span>' +
+        '<h2></h2><p class="soon-tag"></p>' +
+        '<p class="soon-note">Your project stays loaded while you look around \u2014 ' +
+        'switch back to the Network Map and nothing is lost.</p>' +
+        '</div></div>';
+    pane.querySelector('h2').textContent = tool.name;
+    pane.querySelector('.soon-tag').textContent = tool.tagline;
+}
+
+function openProjectModal() {
+    document.getElementById('projClient').value = state.project.client || '';
+    document.getElementById('projSite').value = state.project.site || '';
+    openModal('projectModal');
+}
+
+function saveProjectDetails() {
+    const client = document.getElementById('projClient').value.trim();
+    if (!client) {
+        toast.show('The project needs a company name.', { type: 'warn' });
+        return;
+    }
+    saveState();
+    state.project.client = client;
+    state.project.site = document.getElementById('projSite').value.trim();
+    renderProjectChip();
+    closeModal('projectModal');
+    toast.show('Project details updated.', { type: 'success' });
+}
+
 const SHELL_ID = document.documentElement.dataset.shell
     || location.pathname.split('/').pop().replace(/\.html$/, '')
     || 'mapper';
@@ -168,8 +345,8 @@ function writeAutosave() {
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
     const result = autosave.write(serializeState(state), {
-        client: document.getElementById('clientName')?.value || '',
-        site: document.getElementById('siteName')?.value || ''
+        client: state.project.client || '',
+        site: state.project.site || ''
     });
     // Say so once, rather than on every keystroke, and never block.
     if (!result.ok && !autosaveWarned && result.reason !== 'unavailable') {
@@ -183,28 +360,54 @@ function writeAutosave() {
     }
 }
 
-function offerAutosaveRestore() {
+/**
+ * Unsaved work from a previous visit, if there is any worth offering back.
+ * Offered rather than applied: silently replacing a deliberate fresh start
+ * would be worse than the problem it solves.
+ */
+function findResumable() {
     const found = autosave.read();
-    if (!found.ok || !hasContent(found.stateJson)) return;
-    // Offered, not applied: silently replacing a deliberate fresh start
-    // would be worse than the problem it solves.
-    toast.show('Unsaved work from ' + describeAge(found.savedAt) + ' was found.', {
-        type: 'info',
-        duration: 0,
-        action: {
-            label: 'Restore',
-            onClick: () => {
-                saveState();
-                const { data } = migrateUpsZones(JSON.parse(found.stateJson));
-                applySnapshot(state, data);
-                if (found.meta.client) document.getElementById('clientName').value = found.meta.client;
-                if (found.meta.site) document.getElementById('siteName').value = found.meta.site;
-                rerenderEverything();
-                refreshAllPowerTags();
-                toast.show('Restored.', { type: 'success' });
-            }
-        }
-    });
+    if (!found.ok || !hasContent(found.stateJson)) return null;
+    return found;
+}
+
+function resumeFrom(found, announce = true) {
+    saveState();
+    const { data } = migrateUpsZones(JSON.parse(found.stateJson));
+    applySnapshot(state, data);
+    if (!hasProject(state)) {
+        // A snapshot from before projects existed: name it from the autosave
+        // metadata so it does not land back on the launcher.
+        state.project = createProject(found.meta.client, found.meta.site);
+        state.project.startedAt = found.savedAt;
+    }
+    rerenderEverything();
+    refreshAllPowerTags();
+    enterWorkspace(state.project.tool);
+    if (announce) {
+        toast.show('Reopened ' + (projectLabel(state.project) || 'your last project') + '.',
+            { type: 'info', duration: 3000 });
+    }
+}
+
+/** Back to the launcher to begin something else. */
+function newProject() {
+    const hasWork = state.devices.length > 0 || state.zones.length > 0;
+    if (hasWork && !confirm('Start a new project? The current one stays saved and can be reopened from the launcher.')) {
+        return;
+    }
+    // Flush first, so the project being left behind is the one that can be
+    // resumed from the launcher a moment later.
+    writeAutosave();
+    const resumable = findResumable();
+    closeModal('projectModal');
+    deselectAll();
+    applySnapshot(state, serializeState(createInitialState()));
+    rerenderEverything();
+    refreshAllPowerTags();
+    history.clear();
+    updateUndoRedoBtns();
+    openLauncher(resumable);
 }
 
 /** Tear down and rebuild every rendered object from state. */
@@ -770,7 +973,20 @@ document.addEventListener('DOMContentLoaded', function() {
     updateNetworkInfoBox();
     updateUpsBox();
     applyTransform();
-    offerAutosaveRestore();
+
+    document.getElementById('projectChip').onclick = openProjectModal;
+    document.getElementById('launchLoadBtn').onclick = () => openModal('loadProjectModal');
+    // Enter in either launcher field starts the project in the default tool.
+    ['launchClient', 'launchSite'].forEach(id => {
+        document.getElementById(id).addEventListener('keydown', e => {
+            if (e.key === 'Enter') { e.preventDefault(); startProject(DEFAULT_TOOL); }
+        });
+    });
+
+    const resumable = findResumable();
+    if (resumable) resumeFrom(resumable);
+    else if (hasProject(state)) enterWorkspace(state.project.tool);
+    else openLauncher(null);
 
     // Autosave is debounced, so a close mid-debounce would lose the tail.
     window.addEventListener('pagehide', () => {
@@ -2533,8 +2749,8 @@ function loadExportLibs() {
 
 function generatePDF() {
     const title = document.getElementById('pdfTitle').value || 'Network Diagram';
-    const client = document.getElementById('clientName').value || '';
-    const site = document.getElementById('siteName').value || '';
+    const client = state.project.client || '';
+    const site = state.project.site || '';
     const orientation = document.getElementById('pdfOrientation').value;
     const includeInventory = document.getElementById('includeInventory').checked;
     closeModal('exportModal');
@@ -3228,8 +3444,8 @@ function exportJson() {
         config: state.config,
         counter: state.counter,
         zoneCounter: state.zoneCounter,
-        clientName: document.getElementById('clientName').value || '',
-        siteName: document.getElementById('siteName').value || '',
+        clientName: state.project.client || '',
+        siteName: state.project.site || '',
         view: { zoom: state.zoom, panX: state.panX, panY: state.panY }
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -3316,12 +3532,10 @@ function handleJsonLoad(event) {
             state.ssids = data.ssids || [];
             state.upsUnits = data.upsUnits || [];
             state.config = data.config || state.config;
-            if (data.clientName) {
-                document.getElementById('clientName').value = data.clientName;
-            }
-            if (data.siteName) {
-                document.getElementById('siteName').value = data.siteName;
-            }
+            // Older files carry the names at the top level; newer ones have
+            // a project object. Either way the project ends up in state.
+            state.project = data.project || createProject(data.clientName, data.siteName);
+            if (!state.project.startedAt) state.project.startedAt = Date.now();
             if (data.view) {
                 state.zoom = data.view.zoom || 1;
                 state.panX = data.view.panX || 0;
@@ -3342,6 +3556,7 @@ function handleJsonLoad(event) {
             applyTransform();
             refreshAllPowerTags();
             closeModal('loadProjectModal');
+            enterWorkspace(state.project.tool);
             if (migrated > 0) {
                 toast.show(
                     formatCount(migrated, 'UPS zone') + ' became ' +
@@ -3588,6 +3803,7 @@ Object.assign(window, {
     toggleSwitchVLAN, toggleAPSSID,
     saveVlan, deleteVlan, saveSSID, deleteSSID, saveVM, removeVM,
     openUpsConfig, saveUps, deleteUps,
+    saveProjectDetails, openProjectModal, newProject,
     deleteSelectedZone, flipConnection,
     exportJson, exportCSV, generatePDF, downloadCSVTemplate,
     handleJsonLoad, handleCSVUpload, importCSVDevices, cancelCSVImport
@@ -3603,6 +3819,7 @@ window.mapper = {
     devicesInZone, panToDevice, deviceSize,
     upsFeeding, toggleUpsFor, refreshAllPowerTags, canBeProtected,
     saveUps, deleteUps, protectedBy, updateUpsBox,
+    openLauncher, enterWorkspace, showTool, startProject, findResumable, resumeFrom, newProject,
     drawConnections, updateCounts, setConnType, setRoutingStyle,
     connColor, GRID_SIZE,
     // Render internals, for debugging and for the benchmark harness.

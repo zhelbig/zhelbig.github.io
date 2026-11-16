@@ -9,6 +9,7 @@
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
+import { enterProject } from './harness.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const MIME = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg','.png':'image/png'};
@@ -42,6 +43,7 @@ const url = `http://127.0.0.1:${port}/i-tech-network-mapper.html`;
 const boot = async () => {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => !!window.mapper);
+  await enterProject(page);
 };
 await boot();
 
@@ -77,31 +79,24 @@ check('autosave writes a snapshot to its own namespaced key',
 check("the other shell's slot is untouched",
   (await page.evaluate(() => localStorage.getItem('netmapper:autosave:network-mapper'))) === null);
 
-// ── 3. Reload offers the work back; the exit guard fires ──
+// ── 3. A reload resumes the project on its own; the exit guard fires ──
 await page.reload({ waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => !!window.mapper);
 await page.waitForTimeout(300);
 check('the exit guard prompted before unloading unsaved work',
   dialogs.includes('beforeunload'), dialogs.join(','));
 
-const offered = await page.evaluate(() => {
-  const t = document.querySelector('#toastHost .toast');
-  return t ? { text: t.textContent, hasAction: !!t.querySelector('.toast-action') } : null;
-});
-check('a reload offers the unsaved work back',
-  !!offered && /Unsaved work/i.test(offered.text) && offered.hasAction,
-  offered ? offered.text.slice(0,58) : 'no toast');
-
-const before = await page.evaluate(() => mapper.state.devices.length);
-await page.click('#toastHost .toast-action');
-await page.waitForTimeout(300);
-const after = await page.evaluate(() => ({
+const resumed = await page.evaluate(() => ({
+  launcherHidden: document.getElementById('launcherView').hidden,
   devices: mapper.state.devices.length,
-  rendered: document.querySelectorAll('.network-device').length
+  rendered: document.querySelectorAll('.network-device').length,
+  toast: (document.querySelector('#toastHost .toast') || {}).textContent || ''
 }));
-check('restoring brings the diagram back and renders it',
-  before === 0 && after.devices === 2 && after.rendered === 2,
-  `${before} -> ${JSON.stringify(after)}`);
+check('a reload brings the diagram back, rendered, with no launcher detour',
+  resumed.launcherHidden && resumed.devices === 2 && resumed.rendered === 2,
+  JSON.stringify(resumed));
+check('and names the project it reopened',
+  /Reopened/i.test(resumed.toast), resumed.toast || 'no toast');
 
 // ── 4. The restored name went through renderDevice, the innerHTML path ──
 const nameSafe = await page.evaluate(() => {
@@ -133,6 +128,7 @@ check('an explicit save confirms itself', await page.evaluate(() =>
 dialogs.length = 0;
 await page.goto(url, { waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => !!window.mapper);
+await enterProject(page);
 check('after an explicit save the exit guard stays quiet',
   !dialogs.includes('beforeunload'), dialogs.join(','));
 

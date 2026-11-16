@@ -17,6 +17,7 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { enterProject } from './harness.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const MIME = { '.html':'text/html', '.js':'text/javascript', '.css':'text/css',
@@ -47,6 +48,7 @@ function check(name, pass, detail) {
 
   await page.goto(`http://127.0.0.1:${port}/i-tech-network-mapper.html`, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(400);
+  await enterProject(page);
 
   check('page loads with no JS errors', errors.length === 0, errors.join(' | '));
   check('GRID_SIZE matches visual grid (20)',

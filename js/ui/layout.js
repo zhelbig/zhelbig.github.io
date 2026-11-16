@@ -13,17 +13,40 @@ const CHROME = `    <div class="grid-bg"></div>
     <div class="orb orb-2"></div>
     <div class="orb orb-3"></div>
 
-    <div class="app">
-        <header class="header">
+    <section class="launcher" id="launcherView">
+        <div class="launcher-card">
+            <div class="launcher-head">
+                <!--BRAND_LOGO-->
+            </div>
+            <h1 class="launcher-title">Start a project</h1>
+            <p class="launcher-sub">Name the site you are documenting. Every tool works on the same project, so you can move between them freely.</p>
+            <div class="launcher-fields">
+                <div class="form-group">
+                    <label class="form-label" for="launchClient">Company</label>
+                    <input type="text" class="form-input" id="launchClient" placeholder="Acme Corp" autocomplete="organization">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="launchSite">Location / Site</label>
+                    <input type="text" class="form-input" id="launchSite" placeholder="Head Office" autocomplete="off">
+                </div>
+            </div>
+            <div class="launcher-pick">Choose where to start</div>
+            <div class="tool-cards" id="toolCards"></div>
+            <div class="launcher-foot">
+                <button class="btn" id="launchLoadBtn">&#x1F4C2; Open a saved project</button>
+                <button class="btn" id="launchResumeBtn" hidden>&#x21BA; Resume last session</button>
+            </div>
+        </div>
+    </section>
+
+    <div class="workspace" id="workspaceView" hidden>
+    <header class="header">
             <!--BRAND_LOGO-->
-            <div class="client-label">
-                <span class="client-label-text">Client:</span>
-                <input type="text" id="clientName" class="client-input" placeholder="Enter client name...">
-            </div>
-            <div class="client-label">
-                <span class="client-label-text">Location/Site:</span>
-                <input type="text" id="siteName" class="client-input" placeholder="Enter location...">
-            </div>
+            <button class="project-chip" id="projectChip" title="Edit the project details">
+                <span class="project-chip-name" id="projectChipName"></span>
+                <span class="project-chip-edit">&#x270E;</span>
+            </button>
+            <nav class="tool-tabs" id="toolTabs" aria-label="Tools"></nav>
             <div class="header-actions">
                 <button class="btn" id="csvTemplatesBtn">&#x1F4CB; CSV Templates</button>
                 <button class="btn" id="exportPdfBtn">&#x1F4C4; Export PDF</button>
@@ -31,7 +54,8 @@ const CHROME = `    <div class="grid-bg"></div>
                 <button class="btn" id="loadProjectBtn">&#x1F4C2; Load Project</button>
                 <button class="btn btn-danger" id="clearBtn">&#x1F5D1;&#xFE0F; Clear</button>
             </div>
-        </header>
+    </header>
+    <div class="app tool-pane" id="pane-network">
         <aside class="sidebar">
             <div class="sidebar-search">
                 <input type="search" id="deviceSearch" class="search-input"
@@ -387,6 +411,9 @@ const CHROME = `    <div class="grid-bg"></div>
             <span style="margin-left:auto;" id="zoomLevel">100%</span>
         </footer>
     </div>
+    <section class="tool-pane" id="pane-rack" hidden></section>
+    <section class="tool-pane" id="pane-servers" hidden></section>
+    </div>
     <div class="conn-hint" id="connHint">Click another device to complete connection</div>
 
     <div class="modal-bg" id="configModal">
@@ -433,6 +460,17 @@ const CHROME = `    <div class="grid-bg"></div>
                 </div>
             </div>
             <div class="modal-footer"><button class="btn btn-primary" onclick="saveConfig()">Save &amp; Close</button></div>
+        </div>
+    </div>
+    <div class="modal-bg" id="projectModal">
+        <div class="modal" style="width:380px;">
+            <div class="modal-header"><h3>Project</h3><button class="modal-close" onclick="closeModal('projectModal')">&times;</button></div>
+            <div class="modal-body">
+                <div class="form-group"><label class="form-label" for="projClient">Company</label><input type="text" class="form-input" id="projClient" placeholder="Acme Corp"></div>
+                <div class="form-group"><label class="form-label" for="projSite">Location / Site</label><input type="text" class="form-input" id="projSite" placeholder="Head Office"></div>
+                <p style="font-size:0.7rem;color:var(--text-muted);line-height:1.5;">These appear on exported documents.</p>
+            </div>
+            <div class="modal-footer" style="justify-content:space-between;"><button class="btn" onclick="newProject()">Start a new project</button><span style="display:flex;gap:8px;"><button class="btn" onclick="closeModal('projectModal')">Cancel</button><button class="btn btn-primary" onclick="saveProjectDetails()">Save</button></span></div>
         </div>
     </div>
     <div class="modal-bg" id="upsConfigModal">
@@ -623,7 +661,9 @@ const DEFAULT_LOGO = `            <div class="logo">
 `;
 
 export function appMarkup(logoHtml) {
-    return CHROME.replace('<!--BRAND_LOGO-->', (logoHtml || DEFAULT_LOGO).trim());
+    // The logo appears twice - on the launcher and in the workspace header -
+    // so every placeholder is filled, not just the first.
+    return CHROME.replaceAll('<!--BRAND_LOGO-->', (logoHtml || DEFAULT_LOGO).trim());
 }
 
 /**

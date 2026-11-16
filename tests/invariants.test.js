@@ -58,7 +58,17 @@ describe('shared stylesheet', () => {
   });
 
   it('keeps the rules the canvas depends on', () => {
-    ['#canvasWrapper', '#canvas', '#connections', '.canvas-grid', '.network-device', '.app']
+    ['#canvasWrapper', '#canvas', '#connections', '.canvas-grid', '.network-device',
+     '.app', '.workspace', '.launcher', '.tool-pane']
+      .forEach(sel => expect(CSS.includes(sel + '{'), `missing rule: ${sel}`).toBe(true));
+  });
+
+  it('can actually hide what the router hides', () => {
+    // Both layout regressions in this area were specificity, not logic:
+    // .btn's display:flex and .app's display:grid each outrank the UA
+    // [hidden] rule, so an element stayed on screen while state said it
+    // was gone. These explicit rules are what make the router visible.
+    ['.workspace[hidden]', '.tool-pane[hidden]', '.btn[hidden]']
       .forEach(sel => expect(CSS.includes(sel + '{'), `missing rule: ${sel}`).toBe(true));
   });
 

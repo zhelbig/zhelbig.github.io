@@ -7,6 +7,7 @@
  *  selection are deliberately excluded: undoing an edit should not move
  *  the viewport or change what is selected. */
 export const SNAPSHOT_FIELDS = [
+    'project',
     'devices', 'connections', 'zones', 'vlans', 'ssids', 'upsUnits', 'config',
     'counter', 'zoneCounter'
 ];
@@ -29,8 +30,33 @@ export function nextId(prefix) {
     return prefix + Date.now().toString(36) + '_' + idSequence.toString(36);
 }
 
+/**
+ * A project is the site being documented. Every tool works on the same one,
+ * so switching between them changes the view and nothing else.
+ */
+export function createProject(client = '', site = '') {
+    return {
+        client: String(client || '').trim(),
+        site: String(site || '').trim(),
+        tool: 'network',
+        startedAt: null
+    };
+}
+
+/** A project exists once it has been named; an empty one means the launcher. */
+export function hasProject(state) {
+    return !!(state && state.project && state.project.client);
+}
+
+/** "Acme Corp - Head Office", or just the company when there is no site. */
+export function projectLabel(project) {
+    if (!project || !project.client) return '';
+    return project.site ? project.client + ' \u2014 ' + project.site : project.client;
+}
+
 export function createInitialState() {
     return {
+        project: createProject(),
         devices: [],
         connections: [],
         zones: [],
